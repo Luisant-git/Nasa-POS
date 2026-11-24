@@ -48,14 +48,22 @@ export const exportTableToPdf = (
     
     currentY += 8;
 
-    const bodyRows = rows.slice(0, -1);
-    const footRows = rows.length > 0 ? [rows[rows.length - 1]] : [];
+    const lastRow = rows.length > 0 ? rows[rows.length - 1] : null;
+    const hasFooter = !!(
+      lastRow &&
+      !lastRow.__isSubtotal &&
+      Object.values(lastRow).some(
+        (val) => typeof val === 'string' && /^total\b/i.test(val.trim())
+      )
+    );
+
+    const bodyRows = hasFooter ? rows.slice(0, -1) : rows;
+    const footRows = hasFooter && lastRow ? [lastRow] : undefined;
 
     autoTable(doc, {
       columns,
-      body: bodyRows.slice(0, -1),
-      foot: footRows,
-      showFoot: 'lastPage',
+      body: bodyRows,
+      ...(footRows ? { foot: footRows, showFoot: 'lastPage' } : {}),
       startY: currentY,
       styles: {
         fontSize: 11,
