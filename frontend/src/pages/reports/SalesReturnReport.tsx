@@ -91,7 +91,7 @@ const SalesReturnReport = () => {
                       _amount: formatCurrency(ret.totalAmount),
                     }));
                     rows.push({ _sno: '', returnNo: '', _date: '', _invoiceNo: '', _customer: '', remarks: 'TOTAL AMOUNT:', _amount: formatCurrency(totalReturnsAmount) });
-                    exportTableToPdf(cols, rows, 'Sales_Return_Report', 'Sales Return Report', settings?.shopName, filteredReturns.length);
+                    exportTableToPdf(cols, rows, 'Sales_Return_Report', 'Sales Return Report', settings?.shopName, filteredReturns.length, { fromDate: filterFromDate, toDate: filterToDate });
                   }}
                   className="bg-[#EF4444] hover:bg-[#DC2626] text-white px-3 py-1.5 rounded flex items-center justify-center gap-1.5 text-[12px] font-bold whitespace-nowrap transition-colors shrink-0"
                 >

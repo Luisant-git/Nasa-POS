@@ -95,7 +95,7 @@ const ExpenseReport = () => {
       _amount: Number(e.amount),
     }));
     rows.push({ _sno: '', _date: '', _category: '', _mode: '', _notes: 'TOTAL AMOUNT:', _amount: formatCurrency(totalExpenseAmount) });
-    exportTableToPdf(cols, rows, 'Expense_Report', 'Expense Report', settings?.shopName, expenses.length);
+    exportTableToPdf(cols, rows, 'Expense_Report', 'Expense Report', settings?.shopName, expenses.length, { fromDate: startDate, toDate: endDate });
   };
 
   const handleExcelExport = () => {

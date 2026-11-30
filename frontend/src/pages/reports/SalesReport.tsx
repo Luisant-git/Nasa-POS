@@ -297,7 +297,7 @@ const SalesReport = () => {
                   noOfBirds: totalBirds.toString(),
                   netPayable: formatCurrency(totalSalesAmount)
                 }];
-                exportTableToPdf(cols, pdfData, `Sales_Report_${fromDate}_to_${toDate}`, 'Sales Report', settings?.shopName, filteredSales.length);
+                exportTableToPdf(cols, pdfData, `Sales_Report_${fromDate}_to_${toDate}`, 'Sales Report', settings?.shopName, filteredSales.length, { fromDate, toDate });
               }}
               className="shrink-0 bg-[#EF4444] hover:bg-[#DC2626] text-white px-3 py-1.5 rounded flex items-center gap-1.5 text-[12px] font-bold transition-colors"
             >

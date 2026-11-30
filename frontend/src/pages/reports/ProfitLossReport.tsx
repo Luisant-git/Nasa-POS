@@ -230,7 +230,7 @@ const ProfitLossReport = () => {
                   { label: 'NET CASH RETAINED AFTER DRAWINGS', value: formatCurrency(netRetainedVal) }
                 ] : [])
               ];
-              exportTableToPdf(cols, rows, `PNL_${fromDate}_to_${toDate}`, `Profit & Loss Statement: ${fromDate} to ${toDate}`);
+              exportTableToPdf(cols, rows, `PNL_${fromDate}_to_${toDate}`, `Profit & Loss Statement: ${fromDate} to ${toDate}`, undefined, undefined, { fromDate, toDate });
             }}
             className="bg-[#EF4444] hover:bg-[#DC2626] text-white px-3 py-1.5 rounded flex items-center justify-center gap-1 font-bold text-[12px] whitespace-nowrap transition-colors shadow-sm"
           >

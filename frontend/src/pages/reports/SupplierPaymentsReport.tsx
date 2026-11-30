@@ -154,7 +154,7 @@ const SupplierPaymentsReport = () => {
         netPending: formatCurrency(totalPendingPayables),
       });
       const title = `Supplier Payables Consolidation Report${startDate || endDate ? ` (${startDate || 'Start'} to ${endDate || 'End'})` : ''}`;
-      exportTableToPdf(cols, rows, 'Supplier_Payables_Consolidation_Report', title, settings?.shopName, filteredConsolidation.length);
+      exportTableToPdf(cols, rows, 'Supplier_Payables_Consolidation_Report', title, settings?.shopName, filteredConsolidation.length, { fromDate: startDate, toDate: endDate });
     } else {
       const cols: PdfColumn[] = [
         { header: 'PAYMENT NO', dataKey: 'paymentNo' },
@@ -220,7 +220,7 @@ const SupplierPaymentsReport = () => {
         outstanding: '',
       });
       const title = `Supplier Payments History Report${startDate || endDate ? ` (${startDate || 'Start'} to ${endDate || 'End'})` : ''}`;
-      exportTableToPdf(cols, rows, 'Supplier_Payments_History_Report', title, settings?.shopName, filteredHistory.length);
+      exportTableToPdf(cols, rows, 'Supplier_Payments_History_Report', title, settings?.shopName, filteredHistory.length, { fromDate: startDate, toDate: endDate });
     }
   };
 

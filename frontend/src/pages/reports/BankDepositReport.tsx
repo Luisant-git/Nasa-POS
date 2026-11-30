@@ -146,7 +146,7 @@ const BankDepositReport = () => {
                       remarks: '',
                       amount: formatCurrency(totalDepositAmount)
                     }];
-                    exportTableToPdf(cols, pdfData, `Bank_Deposit_Report_${fromDate}_to_${toDate}`, 'Bank Deposit Report', settings?.shopName, filteredDeposits.length);
+                    exportTableToPdf(cols, pdfData, `Bank_Deposit_Report_${fromDate}_to_${toDate}`, 'Bank Deposit Report', settings?.shopName, filteredDeposits.length, { fromDate, toDate });
                   }}
                   className="bg-[#EF4444] hover:bg-[#DC2626] text-white px-3 py-1.5 rounded flex items-center justify-center gap-1.5 text-[12px] font-bold whitespace-nowrap transition-colors shrink-0"
                 >

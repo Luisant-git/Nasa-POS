@@ -305,7 +305,7 @@ const PurchaseReport = () => {
 
                   netAmount: formatCurrency(totalPurchasesAmount)
                 }];
-                exportTableToPdf(cols, pdfData, `Purchase_Report_${fromDate}_to_${toDate}`, 'Purchase Report', settings?.shopName, filteredPurchases.length);
+                exportTableToPdf(cols, pdfData, `Purchase_Report_${fromDate}_to_${toDate}`, 'Purchase Report', settings?.shopName, filteredPurchases.length, { fromDate, toDate });
               }}
               className="shrink-0 bg-[#EF4444] hover:bg-[#DC2626] text-white px-3 py-1.5 rounded flex items-center justify-center gap-1.5 text-[12px] font-bold whitespace-nowrap transition-colors"
             >

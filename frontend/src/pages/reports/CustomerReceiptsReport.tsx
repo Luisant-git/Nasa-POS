@@ -155,7 +155,7 @@ const CustomerReceiptsReport = () => {
         netPending: formatCurrency(totalPendingDues),
       });
       const title = `Customer Dues Consolidation Report${startDate || endDate ? ` (${startDate || 'Start'} to ${endDate || 'End'})` : ''}`;
-      exportTableToPdf(cols, rows, 'Customer_Dues_Consolidation_Report', title, settings?.shopName, filteredConsolidation.length);
+      exportTableToPdf(cols, rows, 'Customer_Dues_Consolidation_Report', title, settings?.shopName, filteredConsolidation.length, { fromDate: startDate, toDate: endDate });
     } else {
       const cols: PdfColumn[] = [
         { header: 'RECEIPT', dataKey: 'receiptNo' },
@@ -221,7 +221,7 @@ const CustomerReceiptsReport = () => {
         outstanding: '',
       });
       const title = `Customer Receipts History Report${startDate || endDate ? ` (${startDate || 'Start'} to ${endDate || 'End'})` : ''}`;
-      exportTableToPdf(cols, rows, 'Customer_Receipts_History_Report', title, settings?.shopName, filteredHistory.length);
+      exportTableToPdf(cols, rows, 'Customer_Receipts_History_Report', title, settings?.shopName, filteredHistory.length, { fromDate: startDate, toDate: endDate });
     }
   };
 

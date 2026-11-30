@@ -112,7 +112,7 @@ const ProductWiseSalesReport = () => {
       });
     });
 
-    exportTableToPdf(cols, pdfData, `Product_Wise_Sales_${filterFromDate}_to_${filterToDate}`, 'Product Wise Sales Report', settings?.shopName, pdfData.length);
+    exportTableToPdf(cols, pdfData, `Product_Wise_Sales_${filterFromDate}_to_${filterToDate}`, 'Product Wise Sales Report', settings?.shopName, pdfData.length, { fromDate: filterFromDate, toDate: filterToDate });
   };
 
   return (
