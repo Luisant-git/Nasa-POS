@@ -3,6 +3,18 @@ import autoTable from 'jspdf-autotable';
 
 export type PdfColumn = { header: string; dataKey: string };
 
+const FIT_CANDIDATES = [
+  { fontSize: 9, cellPadding: 2.2 },
+  { fontSize: 9, cellPadding: 1.6 },
+  { fontSize: 9, cellPadding: 1.2 },
+  { fontSize: 9, cellPadding: 0.9 },
+  { fontSize: 8.5, cellPadding: 0.8 },
+  { fontSize: 8, cellPadding: 0.7 },
+  { fontSize: 7.5, cellPadding: 0.6 },
+];
+
+const DEFAULT_ROWS_PER_PAGE = 25;
+
 const formatReportDate = (val: string): string => {
   const m = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (m) return `${m[3]}/${m[2]}/${m[1]}`;
@@ -35,32 +47,6 @@ const formatGeneratedTimestamp = (): string => {
   return `${datePart}, ${timePart}`;
 };
 
-/**
- * Calculates optimal cell padding so the report fits on a single A4 landscape page.
- * Font size is kept at minimum 9pt for readability; only padding is reduced.
- */
-function calcFitParams(rowCount: number, startY: number): { fontSize: number; cellPadding: number } {
-  const availableHeight = 210 - startY - 8;
-  const headerRowHeight = 9;
-  const usableForBody = availableHeight - headerRowHeight - 7;
-
-  const candidates = [
-    { fontSize: 9, cellPadding: 3 },
-    { fontSize: 9, cellPadding: 2 },
-    { fontSize: 9, cellPadding: 1.5 },
-    { fontSize: 9, cellPadding: 1 },
-    { fontSize: 9, cellPadding: 0.8 },
-  ];
-
-  for (const c of candidates) {
-    const rowHeightMm = c.fontSize * 0.353 + 2 * c.cellPadding;
-    if (rowHeightMm * rowCount <= usableForBody) {
-      return c;
-    }
-  }
-  return { fontSize: 9, cellPadding: 0.8 };
-}
-
 export const exportTableToPdf = (
   columns: PdfColumn[],
   rows: Record<string, any>[],
@@ -68,7 +54,7 @@ export const exportTableToPdf = (
   title?: string,
   shopName?: string,
   totalCount?: number | string,
-  options?: { footerBold?: boolean; fromDate?: string; toDate?: string }
+  options?: { footerBold?: boolean; fitSinglePage?: boolean; fromDate?: string; toDate?: string; rowsPerPage?: number }
 ) => {
   try {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -132,6 +118,7 @@ export const exportTableToPdf = (
     const lastRow = rows.length > 0 ? rows[rows.length - 1] : null;
     const hasFooter = !!(
       lastRow &&
+      !lastRow.isSubtotal &&
       !lastRow.__isSubtotal &&
       Object.values(lastRow).some(
         (val) => typeof val === 'string' && /^total\b/i.test(val.trim())
@@ -141,67 +128,121 @@ export const exportTableToPdf = (
     const bodyRows = hasFooter ? rows.slice(0, -1) : rows;
     const footRows = hasFooter && lastRow ? [lastRow] : undefined;
 
-    const { fontSize, cellPadding } = calcFitParams(bodyRows.length, currentY);
-
-    autoTable(doc, {
+    const buildTableConfig = (
+      bodyChunk: Record<string, any>[],
+      footChunk: Record<string, any>[] | undefined,
+      startY: number,
+      fontSize: number,
+      cellPadding: number
+    ) => ({
       columns,
-      body: bodyRows,
-      ...(footRows ? { foot: footRows, showFoot: 'lastPage' } : {}),
-      startY: currentY,
+      body: bodyChunk,
+      ...(footChunk ? { foot: footChunk, showFoot: 'lastPage' as const } : {}),
+      startY,
       styles: {
         fontSize,
         cellPadding,
-        lineColor: [203, 213, 225],
+        lineColor: [203, 213, 225] as [number, number, number],
         lineWidth: 0.2,
-        overflow: 'linebreak',
-        fontStyle: 'normal',
-        textColor: [30, 30, 30],
+        overflow: 'linebreak' as const,
+        fontStyle: 'normal' as const,
+        textColor: [30, 30, 30] as [number, number, number],
       },
       headStyles: {
-        fillColor: [15, 23, 42],
+        fillColor: [15, 23, 42] as [number, number, number],
         textColor: 255,
-        fontStyle: 'bold',
-        fontSize: 9,
-        cellPadding: Math.max(cellPadding - 0.5, 0.8),
+        fontStyle: 'bold' as const,
+        fontSize: Math.min(9, fontSize + 0.5),
+        cellPadding: Math.max(cellPadding - 0.3, 0.7),
       },
       alternateRowStyles: {
-        fillColor: [248, 250, 252],
+        fillColor: [248, 250, 252] as [number, number, number],
       },
-      didParseCell: ({ cell, row }) => {
-        const rawRow = row.raw as Record<string, any> | HTMLTableRowElement | undefined;
-        const isSubtotal = !!(
-          rawRow &&
-          typeof rawRow === 'object' &&
-          '__isSubtotal' in rawRow &&
-          (rawRow as Record<string, any>).__isSubtotal
-        );
-        if (isSubtotal) {
-          cell.styles.fontStyle = 'bold';
-          cell.styles.textColor = [0, 0, 0];
-          cell.styles.fillColor = [241, 245, 249];
+      didParseCell: (data: any) => {
+        const raw = data.row?.raw || {};
+        if (raw.isSubtotal || raw.__isSubtotal) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.textColor = [0, 0, 0];
+          data.cell.styles.fillColor = [241, 245, 249];
         }
       },
       footStyles: {
-        fillColor: [15, 23, 42],
+        fillColor: [15, 23, 42] as [number, number, number],
         textColor: 255,
-        fontStyle: 'bold',
-        fontSize: 9,
-        cellPadding: Math.max(cellPadding - 0.5, 0.8),
+        fontStyle: (options?.footerBold === false ? 'normal' : 'bold') as 'normal' | 'bold',
+        fontSize: Math.min(9, fontSize + 0.5),
+        cellPadding: Math.max(cellPadding - 0.3, 0.7),
       },
-      didDrawPage: () => {
-        const pageCount = (doc as any).internal.getNumberOfPages();
-        doc.setFontSize(7);
-        doc.setTextColor(120);
-        doc.text(
-          `Page ${(doc as any).internal.getCurrentPageInfo().pageNumber} of ${pageCount}`,
-          287,
-          205,
-          { align: 'right' }
-        );
-        doc.setTextColor(0);
-      },
-      margin: { top: 8, left: 8, right: 8, bottom: 8 },
+      margin: { top: 8, left: 8, right: 8, bottom: 10 },
     });
+
+    const fitsOnOnePage = (
+      bodyChunk: Record<string, any>[],
+      footChunk: Record<string, any>[] | undefined,
+      startY: number,
+      fontSize: number,
+      cellPadding: number
+    ): boolean => {
+      const probe = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      autoTable(probe, buildTableConfig(bodyChunk, footChunk, startY, fontSize, cellPadding));
+      return (probe as any).internal.getNumberOfPages() === 1;
+    };
+
+    const pickFitForChunk = (
+      bodyChunk: Record<string, any>[],
+      footChunk: Record<string, any>[] | undefined,
+      startY: number,
+      candidates = FIT_CANDIDATES
+    ) => {
+      for (const c of candidates) {
+        if (fitsOnOnePage(bodyChunk, footChunk, startY, c.fontSize, c.cellPadding)) {
+          return c;
+        }
+      }
+      return null;
+    };
+
+    // 1. Try fitting entire report onto 1 single page (accurate layout probe)
+    const singlePageFit =
+      bodyRows.length <= 45 ? pickFitForChunk(bodyRows, footRows, currentY) : null;
+
+    if (singlePageFit) {
+      autoTable(
+        doc,
+        buildTableConfig(bodyRows, footRows, currentY, singlePageFit.fontSize, singlePageFit.cellPadding)
+      );
+    } else {
+      // 2. Multi-page mode: enforce clean per-page row limit so pages stay balanced
+      const perPage = Math.max(10, options?.rowsPerPage ?? DEFAULT_ROWS_PER_PAGE);
+      const chunks: Record<string, any>[][] = [];
+      for (let i = 0; i < bodyRows.length; i += perPage) {
+        chunks.push(bodyRows.slice(i, i + perPage));
+      }
+      if (chunks.length === 0) chunks.push([]);
+
+      const multiCandidates = FIT_CANDIDATES.slice(1); // start at compact 9pt (1.6mm) for 25 rows/page
+      chunks.forEach((chunk, idx) => {
+        if (idx > 0) doc.addPage();
+        const pageStartY = idx === 0 ? currentY : 8;
+        const isLast = idx === chunks.length - 1;
+        const chunkFoot = isLast ? footRows : undefined;
+        const fit =
+          pickFitForChunk(chunk, chunkFoot, pageStartY, multiCandidates) ??
+          FIT_CANDIDATES[FIT_CANDIDATES.length - 1];
+        autoTable(doc, buildTableConfig(chunk, chunkFoot, pageStartY, fit.fontSize, fit.cellPadding));
+      });
+    }
+
+    // Draw accurate "Page X of Y" after all pages are finalized
+    const totalPages = (doc as any).internal.getNumberOfPages();
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(120);
+      doc.text(`Page ${p} of ${totalPages}`, 289, 206, { align: 'right' });
+    }
+    doc.setTextColor(0);
 
     doc.save(`${filename}.pdf`);
   } catch (e: any) {
