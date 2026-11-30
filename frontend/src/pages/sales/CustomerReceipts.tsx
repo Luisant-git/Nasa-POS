@@ -34,6 +34,7 @@ const CustomerReceipts = () => {
 
   // Filters for History Table
   const [filterCustomer, setFilterCustomer] = useState('');
+  const [filterPaymentType, setFilterPaymentType] = useState('');
   const [filterFromDate, setFilterFromDate] = useState('');
   const [filterToDate, setFilterToDate] = useState('');
   const [currentBalance, setCurrentBalance] = useState(0);
@@ -191,6 +192,7 @@ const CustomerReceipts = () => {
   // Filter history
   const filteredHistory = receipts.filter((r: any) => {
     if (filterCustomer && r.customerId.toString() !== filterCustomer) return false;
+    if (filterPaymentType && String(r.paymentTypeId || '') !== filterPaymentType) return false;
     
     if (filterFromDate || filterToDate) {
       const d = new Date(r.date);
@@ -206,7 +208,7 @@ const CustomerReceipts = () => {
   // Reset page to 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [filterCustomer, filterFromDate, filterToDate]);
+  }, [filterCustomer, filterPaymentType, filterFromDate, filterToDate]);
 
   const totalPages = Math.ceil(filteredHistory.length / itemsPerPage);
   const paginatedHistory = filteredHistory.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
@@ -630,7 +632,7 @@ const CustomerReceipts = () => {
             </div>
           </div>
 
-          <div className="p-3 border-b border-[#E2E8F0] grid grid-cols-1 md:grid-cols-3 gap-2">
+          <div className="p-3 border-b border-[#E2E8F0] grid grid-cols-1 md:grid-cols-4 gap-2">
             <Select
               value={filterCustomer ? { value: filterCustomer, label: customers.find((c: any) => c.id.toString() === filterCustomer)?.name || '-- All Customers --' } : null}
               onChange={(option: any) => setFilterCustomer(option ? option.value.toString() : '')}
@@ -649,6 +651,16 @@ const CustomerReceipts = () => {
                 input: (base) => ({ ...base, margin: '0', padding: '0' })
               }}
             />
+            <select
+              value={filterPaymentType}
+              onChange={(e) => setFilterPaymentType(e.target.value)}
+              className="w-full px-2 py-1.5 border border-[#CBD5E1] rounded text-[12px] font-bold text-black bg-white outline-none focus:border-[#3B82F6] h-[34px]"
+            >
+              <option value="">-- All Payment Types --</option>
+              {paymentTypes.map((pt: any) => (
+                <option key={pt.id} value={pt.id.toString()}>{pt.name}</option>
+              ))}
+            </select>
             <input
               type="date"
               value={filterFromDate}
@@ -715,6 +727,7 @@ const CustomerReceipts = () => {
                   <th className="px-3 py-2 border-r border-[#334155]">DATE</th>
                   {/* <th className="px-3 py-2 border-r border-[#334155]">DEBTOR #</th> */}
                   <th className="px-3 py-2 border-r border-[#334155]">CUSTOMER NAME</th>
+                  <th className="px-3 py-2 border-r border-[#334155]">PAYMENT TYPE</th>
                   <th className="px-3 py-2 text-right border-r border-[#334155]">AMT. REC.</th>
                   <th className="px-3 py-2 text-right border-r border-[#334155]">OPEN CR</th>
                   <th className="px-3 py-2 border-r border-[#334155]">PAYMENT FOR</th>
@@ -743,6 +756,7 @@ const CustomerReceipts = () => {
                           <td rowSpan={rowSpan} className="px-3 py-2 border-r border-[#E2E8F0] text-black font-bold align-top">{getMalaysiaDateStr(r.date)}</td>
                           {/* <td rowSpan={rowSpan} className="px-3 py-2 border-r border-[#E2E8F0] font-bold text-black align-top">{r.customer?.code || r.customerId}</td> */}
                           <td rowSpan={rowSpan} className="px-3 py-2 border-r border-[#E2E8F0] font-bold text-black align-top">{r.customer?.name}</td>
+                          <td rowSpan={rowSpan} className="px-3 py-2 border-r border-[#E2E8F0] font-bold text-[#1E3A8A] align-top">{r.paymentType?.name || '-'}</td>
                           <td rowSpan={rowSpan} className="px-3 py-2 text-right font-bold text-[#059669] border-r border-[#E2E8F0] align-top">{formatCurrency(r.amount)}</td>
                           <td rowSpan={rowSpan} className="px-3 py-2 text-right font-bold text-black border-r border-[#E2E8F0] align-top">{formatCurrency(openCr > 0 ? openCr : 0)}</td>
                           

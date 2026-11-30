@@ -19,6 +19,7 @@ const CustomerReceiptsReport = () => {
   const showClearedOnly = false; // const [showClearedOnly, setShowClearedOnly] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [paymentTypeId, setPaymentTypeId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -48,6 +49,12 @@ const CustomerReceiptsReport = () => {
   const { data: receiptsHistory = [], isLoading: historyLoading } = useQuery({
     queryKey: ['customerReceiptsHistory'],
     queryFn: async () => (await api.get('/customer-receipts')).data
+  });
+
+  // Fetch Payment Types for filter
+  const { data: paymentTypes = [] } = useQuery({
+    queryKey: ['paymentTypes'],
+    queryFn: async () => (await api.get('/payment-types')).data
   });
 
   // Build search options
@@ -96,6 +103,9 @@ const CustomerReceiptsReport = () => {
     if (searchTerm && !item.customer?.name?.toLowerCase().includes(searchTerm.toLowerCase()) && !item.receiptNo?.toLowerCase().includes(searchTerm.toLowerCase())) {
       return false;
     }
+    if (paymentTypeId && String(item.paymentTypeId || '') !== paymentTypeId) {
+      return false;
+    }
     if (startDate || endDate) {
       const d = new Date(item.date);
       const tzDate = new Date(d.toLocaleString('en-US', { timeZone: 'Asia/Kuala_Lumpur' }));
@@ -117,7 +127,7 @@ const CustomerReceiptsReport = () => {
   const totalPages = Math.ceil(activeList.length / entriesPerPage);
   const paginatedList = activeList.slice((currentPage - 1) * entriesPerPage, currentPage * entriesPerPage);
 
-  const isReset = !searchTerm && !startDate && !endDate;
+  const isReset = !searchTerm && !paymentTypeId && !startDate && !endDate;
 
 
 
@@ -161,6 +171,7 @@ const CustomerReceiptsReport = () => {
         { header: 'RECEIPT', dataKey: 'receiptNo' },
         { header: 'DATE', dataKey: '_date' },
         { header: 'CUSTOMER NAME', dataKey: '_customer' },
+        { header: 'PAYMENT TYPE', dataKey: 'paymentType' },
         { header: 'AMT. REC.', dataKey: 'amount' },
         { header: 'OPEN CR', dataKey: 'openCr' },
         { header: 'PAYMENT FOR', dataKey: 'invoiceNo' },
@@ -178,6 +189,7 @@ const CustomerReceiptsReport = () => {
             receiptNo: r.receiptNo,
             _date: formatMalaysiaDate(r.date),
             _customer: r.customer?.name || '-',
+            paymentType: r.paymentType?.name || '-',
             amount: formatCurrency(r.amount),
             openCr: formatCurrency(openCr > 0 ? openCr : 0),
             invoiceNo: '-',
@@ -194,6 +206,7 @@ const CustomerReceiptsReport = () => {
               receiptNo: isFirst ? r.receiptNo : '',
               _date: isFirst ? formatMalaysiaDate(r.date) : '',
               _customer: isFirst ? (r.customer?.name || '-') : '',
+              paymentType: isFirst ? (r.paymentType?.name || '-') : '',
               amount: isFirst ? formatCurrency(r.amount) : '',
               openCr: isFirst ? formatCurrency(openCr > 0 ? openCr : 0) : '',
               invoiceNo: a.sale?.invoiceNo || '-',
@@ -211,6 +224,7 @@ const CustomerReceiptsReport = () => {
         receiptNo: '',
         _date: '',
         _customer: '',
+        paymentType: '',
         amount: '',
         openCr: '',
         invoiceNo: '',
@@ -261,6 +275,7 @@ const CustomerReceiptsReport = () => {
             'RECEIPT': r.receiptNo,
             'DATE': formatMalaysiaDate(r.date),
             'CUSTOMER NAME': r.customer?.name || '-',
+            'PAYMENT TYPE': r.paymentType?.name || '-',
             'AMT. REC.': formatCurrency(r.amount),
             'OPEN CR': formatCurrency(openCr > 0 ? openCr : 0),
             'PAYMENT FOR': '-',
@@ -277,6 +292,7 @@ const CustomerReceiptsReport = () => {
               'RECEIPT': isFirst ? r.receiptNo : '',
               'DATE': isFirst ? formatMalaysiaDate(r.date) : '',
               'CUSTOMER NAME': isFirst ? (r.customer?.name || '-') : '',
+              'PAYMENT TYPE': isFirst ? (r.paymentType?.name || '-') : '',
               'AMT. REC.': isFirst ? formatCurrency(r.amount) : '',
               'OPEN CR': isFirst ? formatCurrency(openCr > 0 ? openCr : 0) : '',
               'PAYMENT FOR': a.sale?.invoiceNo || '-',
@@ -294,6 +310,7 @@ const CustomerReceiptsReport = () => {
         'RECEIPT': '',
         'DATE': '',
         'CUSTOMER NAME': '',
+        'PAYMENT TYPE': '',
         'AMT. REC.': '',
         'OPEN CR': '',
         'PAYMENT FOR': '',
@@ -423,20 +440,32 @@ const CustomerReceiptsReport = () => {
       {/* Filters - always visible, fully responsive */}
       <div className="bg-white p-2 sm:p-3 border-b border-[#E6E9ED] shrink-0">
           <div className="flex flex-col gap-2">
-            {/* Row 1: Search + Reset */}
-            <div className="flex gap-2 items-center">
-              <div className="flex-1">
+            {/* Row 1: Search + Payment Type (history) + Reset */}
+            <div className="flex flex-wrap gap-2 items-center">
+              <div className="flex-1 min-w-[200px]">
                 <SearchableSelect
                   options={searchOptions}
                   value={searchTerm}
-                  onChange={(val) => setSearchTerm(val || '')}
+                  onChange={(val) => { setSearchTerm(val || ''); setCurrentPage(1); }}
                   placeholder="Search customer..."
                   className="w-full"
                 />
               </div>
+              {reportMode === 'history' && (
+                <select
+                  value={paymentTypeId}
+                  onChange={(e) => { setPaymentTypeId(e.target.value); setCurrentPage(1); }}
+                  className="w-full sm:w-[200px] px-3 py-1.5 border border-[#E5E7EB] rounded text-[12px] font-bold text-black bg-white outline-none focus:border-[#3B82F6] h-[38px]"
+                >
+                  <option value="">All Payment Types</option>
+                  {paymentTypes.map((pt: any) => (
+                    <option key={pt.id} value={pt.id.toString()}>{pt.name}</option>
+                  ))}
+                </select>
+              )}
               <button
                 type="button"
-                onClick={() => { setSearchTerm(''); setStartDate(''); setEndDate(''); }}
+                onClick={() => { setSearchTerm(''); setPaymentTypeId(''); setStartDate(''); setEndDate(''); setCurrentPage(1); }}
                 className={`shrink-0 px-3 py-[9px] rounded flex items-center gap-1 transition-colors border text-[12px] font-bold h-[38px] ${!isReset ? "bg-white text-red-600 border-red-200 hover:bg-red-50" : "bg-white text-black border-[#E5E7EB] hover:bg-gray-50"}`}
               >
                 <RefreshCw size={13} /> <span className="hidden sm:inline">Reset</span>
@@ -592,6 +621,7 @@ const CustomerReceiptsReport = () => {
                     <th className="px-3 py-2.5 border-r border-[#1E293B]">DATE</th>
                     {/* <th className="px-3 py-2.5 border-r border-[#1E293B]">DEBTOR #</th> */}
                     <th className="px-3 py-2.5 border-r border-[#1E293B]">CUSTOMER NAME</th>
+                    <th className="px-3 py-2.5 border-r border-[#1E293B]">PAYMENT TYPE</th>
                     <th className="px-3 py-2.5 text-right border-r border-[#1E293B]">AMT. REC.</th>
                     <th className="px-3 py-2.5 text-right border-r border-[#1E293B]">OPEN CR</th>
                     <th className="px-3 py-2.5 border-r border-[#1E293B]">PAYMENT FOR</th>
@@ -619,6 +649,7 @@ const CustomerReceiptsReport = () => {
                             <td rowSpan={rowSpan} className="px-3 py-2.5 border-r border-[#E2E8F0] text-black font-bold align-top">{formatMalaysiaDate(r.date)}</td>
                             {/* <td rowSpan={rowSpan} className="px-3 py-2.5 border-r border-[#E2E8F0] font-bold text-black align-top">{r.customer?.code || r.customerId}</td> */}
                             <td rowSpan={rowSpan} className="px-3 py-2.5 border-r border-[#E2E8F0] font-bold text-black align-top">{r.customer?.name}</td>
+                            <td rowSpan={rowSpan} className="px-3 py-2.5 border-r border-[#E2E8F0] font-bold text-[#1E3A8A] align-top">{r.paymentType?.name || '-'}</td>
                             <td rowSpan={rowSpan} className="px-3 py-2.5 text-right font-bold text-[#059669] border-r border-[#E2E8F0] align-top">{formatCurrency(r.amount)}</td>
                             <td rowSpan={rowSpan} className="px-3 py-2.5 text-right font-bold text-black border-r border-[#E2E8F0] align-top">{formatCurrency(openCr > 0 ? openCr : 0)}</td>
                             
