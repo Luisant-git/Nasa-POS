@@ -243,9 +243,13 @@ const InvoicePrintModal = ({ isOpen, onClose, sale: initialSale, hiddenRenderer 
           {/* Printable Area */}
         <div id={hiddenRenderer ? "hidden-printable-invoice" : "printable-invoice"} className={`flex-1 flex flex-col p-8 font-sans text-[#000000] print:p-6 bg-[#FFFFFF] ${hiddenRenderer ? 'overflow-visible' : 'overflow-auto'}`}>
           <div className="w-full flex flex-col items-center justify-center mb-3 print:pt-4 text-center">
-            <div className="text-lg font-bold uppercase">NASA FRESH MART <span className="text-xs font-normal">(001634825-A)</span></div>
-            <p className="mt-1 text-[12px]">NO 8G, JLN 3/2 PANDAN JAYA, 55100 KUALA LUMPUR.</p>
-            <p className="text-[12px]">Tel : {settings?.phone || '0392856786'}</p>
+            <div className="text-lg font-bold uppercase">{settings?.shopName || 'MY SHOP'}</div>
+            {settings?.shopAddress && (
+              <p className="mt-1 text-[12px] whitespace-pre-line">{settings.shopAddress}</p>
+            )}
+            {settings?.phone && (
+              <p className="text-[12px]">Tel : {settings.phone}</p>
+            )}
           </div>
           
           <div className="w-full border-t border-b border-[#000000] py-2 mb-4 flex justify-center text-center font-bold text-base uppercase tracking-wider">
@@ -313,7 +317,7 @@ const InvoicePrintModal = ({ isOpen, onClose, sale: initialSale, hiddenRenderer 
             <div className="flex justify-between items-start border-t border-[#000000] pt-2 gap-4">
               <div 
                 className="flex-1 text-[11px] text-[#000000] pr-4 html-content leading-tight"
-                dangerouslySetInnerHTML={{ __html: settings?.invoiceNotes || `Note:<br/>All Cheques should be crossed and made payable to NASA WORLD SDN BHD<br/>ACCOUNT DETAILS:<br/>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;NASA FRESH MART<br/>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ACCOUNT NO- 21419200030833, BANK NAME:   RHB bank<br/>Goods sold are neither returnable nor refundable. Otherwise a cancellation fee of 20% on the purchase price will be imposed` }}
+                dangerouslySetInnerHTML={{ __html: settings?.invoiceNotes || '' }}
               />
               <div className="flex-none flex flex-col items-end gap-2 font-bold text-sm whitespace-nowrap">
                 {totalBirds > 0 && (

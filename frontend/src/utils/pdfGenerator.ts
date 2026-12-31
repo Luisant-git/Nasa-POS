@@ -26,41 +26,50 @@ export const generateNativePdf = (sale: any, settings: any): string => {
   // Header
   doc.setFontSize(14);
   doc.setFont("helvetica", "bold");
-  const companyName = settings?.shopName || 'NASA FRESH MART';
-  const companyNumber = settings?.companyNumber ? `(${settings.companyNumber})` : '(001634825-A)';
-  doc.text(`${companyName} ${companyNumber}`, 105, 15, { align: 'center' });
+  const companyName = settings?.shopName || 'MY SHOP';
+  const companyNumber = settings?.companyNumber ? ` (${settings.companyNumber})` : '';
+  doc.text(`${companyName}${companyNumber}`, 105, 15, { align: 'center' });
   
   doc.setFontSize(9);
   doc.setFont("helvetica", "normal");
-  doc.text('NO 8G, JLN 3/2 PANDAN JAYA, 55100 KUALA LUMPUR.', 105, 21, { align: 'center' });
-  doc.text(`Tel : ${settings?.phone || '0392856786, 60129641451'}`, 105, 26, { align: 'center' });
+  let headerY = 21;
+  if (settings?.shopAddress) {
+    const addressLines = doc.splitTextToSize(settings.shopAddress, 180);
+    doc.text(addressLines, 105, headerY, { align: 'center' });
+    headerY += addressLines.length * 4 + 1;
+  }
+  if (settings?.phone) {
+    doc.text(`Tel : ${settings.phone}`, 105, headerY, { align: 'center' });
+    headerY += 4;
+  }
+  const offset = Math.max(0, headerY - 30);
   
   // Invoice Title
   doc.setLineWidth(0.5);
-  doc.line(14, 30, 196, 30);
+  doc.line(14, 30 + offset, 196, 30 + offset);
   doc.setFontSize(12);
   doc.setFont("helvetica", "bold");
-  doc.text('INVOICE', 105, 37, { align: 'center' });
-  doc.line(14, 42, 196, 42);
+  doc.text('INVOICE', 105, 37 + offset, { align: 'center' });
+  doc.line(14, 42 + offset, 196, 42 + offset);
   
   // Bill To & Info
   doc.setFontSize(9);
-  doc.text('Bill To:', 14, 50);
-  doc.text(sale?.customer?.id ? `CUST-${sale.customer.id}` : '', 35, 50);
-  doc.text(sale?.customer?.name || 'Cash Customer', 35, 55);
+  doc.text('Bill To:', 14, 50 + offset);
+  doc.text(sale?.customer?.id ? `CUST-${sale.customer.id}` : '', 35, 50 + offset);
+  doc.text(sale?.customer?.name || 'Cash Customer', 35, 55 + offset);
   if (sale?.customer?.address) {
     const splitAddress = doc.splitTextToSize(sale.customer.address, 70);
-    doc.text(splitAddress, 35, 60);
+    doc.text(splitAddress, 35, 60 + offset);
   }
   
-  doc.text(`TEL: ${sale?.customer?.phone || ''}`, 14, 75);
-  doc.text('FAX:', 65, 75);
-  doc.text('Attn:', 14, 80);
+  doc.text(`TEL: ${sale?.customer?.phone || ''}`, 14, 75 + offset);
+  doc.text('FAX:', 65, 75 + offset);
+  doc.text('Attn:', 14, 80 + offset);
   
-  doc.text('NO.', 120, 50); doc.text(':', 140, 50); doc.text(sale.invoiceNo, 145, 50);
-  doc.text('DATE', 120, 55); doc.text(':', 140, 55); doc.text(getMalaysiaDateStr(sale.date), 145, 55);
-  doc.text('PAY TYPE', 120, 60); doc.text(':', 140, 60); doc.text(sale?.paymentMode?.name || 'Cash', 145, 60);
-  doc.text('PAGE', 120, 65); doc.text(':', 140, 65); doc.text('1 of 1', 145, 65);
+  doc.text('NO.', 120, 50 + offset); doc.text(':', 140, 50 + offset); doc.text(sale.invoiceNo, 145, 50 + offset);
+  doc.text('DATE', 120, 55 + offset); doc.text(':', 140, 55 + offset); doc.text(getMalaysiaDateStr(sale.date), 145, 55 + offset);
+  doc.text('PAY TYPE', 120, 60 + offset); doc.text(':', 140, 60 + offset); doc.text(sale?.paymentMode?.name || 'Cash', 145, 60 + offset);
+  doc.text('PAGE', 120, 65 + offset); doc.text(':', 140, 65 + offset); doc.text('1 of 1', 145, 65 + offset);
   
   // Table (Nasa has Birds column)
   const tableData = (sale.items || []).map((item: any) => [
@@ -74,7 +83,7 @@ export const generateNativePdf = (sale: any, settings: any): string => {
   ]);
   
   autoTable(doc, {
-    startY: 85,
+    startY: 85 + offset,
     head: [['CODE', 'DESCRIPTION', 'BIRDS', 'QTY', 'UOM', 'U.PRICE', 'AMOUNT']],
     body: tableData,
     theme: 'plain',
@@ -100,11 +109,25 @@ export const generateNativePdf = (sale: any, settings: any): string => {
   doc.text(`RINGGIT MALAYSIA ${numberToWords(sale.grandTotal)} ONLY`, 14, finalY);
   
   // Notes
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "normal");
-  const notesText = "Note:\r\nAll Cheques should be crossed and made payable to NASA WORLD SDN BHD\r\nACCOUNT DETAILS:\r\n     NASA FRESH MART\r\n     ACCOUNT NO- 21419200030833, BANK NAME:   RHB bank\r\nGoods sold are neither returnable nor refundable. Otherwise a cancellation fee of 20% on the purchase price will be imposed";
-  const splitNotes = doc.splitTextToSize(notesText, 110);
-  doc.text(splitNotes, 14, finalY + 10);
+  const rawNotes = settings?.invoiceNotes || '';
+  const notesText = rawNotes
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (notesText) {
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "normal");
+    const splitNotes = doc.splitTextToSize(notesText, 110);
+    doc.text(splitNotes, 14, finalY + 10);
+  }
   
   // Totals
   const totalBirds = sale.items?.reduce((sum: number, item: any) => sum + (Number(item.noOfBirds) || 0), 0) || 0;
