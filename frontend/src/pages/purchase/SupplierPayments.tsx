@@ -1,12 +1,12 @@
 import { getMalaysiaDateStr } from '../../utils/date';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import TableLoader from '../../components/TableLoader';
 import { useNavigate } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Save, X, Filter, FileText, Maximize2, Minimize2, Download, Printer, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Save, X, Filter, FileText, Maximize2, Minimize2, Download, Printer, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Select from 'react-select';
 import * as XLSX from 'xlsx';
@@ -14,6 +14,7 @@ import api from '../../services/api';
 import { useSettings } from '../../contexts/SettingsContext';
 import { generateBillByBillPdf } from '../../utils/pdfGenerator';
 import PdfViewerModal from '../../components/PdfViewerModal';
+import DeleteConfirmationModal from '../../components/DeleteConfirmationModal';
 
 const paymentSchema = z.object({
   paymentNo: z.string(),
@@ -43,6 +44,8 @@ const SupplierPayments = () => {
   const [billFilter, setBillFilter] = useState<'Unpaid' | 'Paid' | 'All'>('Unpaid');
   const [allocations, setAllocations] = useState<Record<string, number>>({});
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; paymentNo: string } | null>(null);
+  const isSubmittingRef = useRef(false);
 
   // PDF Modal State
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
@@ -83,26 +86,29 @@ const SupplierPayments = () => {
   });
 
   useEffect(() => {
-    if (nextPaymentNoData?.paymentNo) {
+    if (!editingId && nextPaymentNoData?.paymentNo) {
       setValue('paymentNo', nextPaymentNoData.paymentNo);
     }
-  }, [nextPaymentNoData, setValue]);
+  }, [nextPaymentNoData, editingId, setValue]);
 
-  // Fetch balance dynamically when supplier changes
+  // Fetch balance and unpaid bills in parallel when supplier changes, ignoring stale responses
   useEffect(() => {
+    let cancelled = false;
     const fetchBalance = async () => {
       if (selectedSupplierId && selectedSupplierId > 0) {
         try {
-          const res = await api.get(`/supplier-payments/balance/${selectedSupplierId}`);
-          setCurrentBalance(res.data.balance);
-          
-          let url = `/supplier-payments/unpaid-bills/${selectedSupplierId}`;
+          let balUrl = `/supplier-payments/balance/${selectedSupplierId}`;
+          let billsUrl = `/supplier-payments/unpaid-bills/${selectedSupplierId}`;
           if (editingId) {
-            url += `?excludePaymentId=${editingId}`;
+            balUrl += `?excludePaymentId=${editingId}`;
+            billsUrl += `?excludePaymentId=${editingId}`;
           }
-          const billsRes = await api.get(url);
+          const [res, billsRes] = await Promise.all([api.get(balUrl), api.get(billsUrl)]);
+          if (cancelled) return;
+          setCurrentBalance(res.data.balance);
           setUnpaidBills(billsRes.data);
         } catch (error) {
+          if (cancelled) return;
           console.error(error);
           setCurrentBalance(0);
           setUnpaidBills([]);
@@ -116,21 +122,55 @@ const SupplierPayments = () => {
       }
     };
     fetchBalance();
+    return () => { cancelled = true; };
   }, [selectedSupplierId, editingId]);
+
+  const invalidatePaymentQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['supplierPayments'] });
+    queryClient.invalidateQueries({ queryKey: ['supplierPaymentsHistory'] });
+    queryClient.invalidateQueries({ queryKey: ['supplierPaymentsConsolidation'] });
+    queryClient.invalidateQueries({ queryKey: ['nextPaymentNo'] });
+  };
+
+  const resetPaymentForm = () => {
+    reset({
+      paymentNo: 'Generating...',
+      date: getMalaysiaDateStr(),
+      supplierId: 0,
+      amount: '' as any,
+      paymentTypeId: 0,
+      reference: '',
+      remarks: '',
+    });
+    setEditingId(null);
+    setCurrentBalance(0);
+    setUnpaidBills([]);
+    setShowBreakdown(false);
+    setAllocations({});
+  };
+
+  const extractErrorMessage = (error: any, fallback: string) => {
+    const msg = error?.response?.data?.message;
+    if (Array.isArray(msg)) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (error?.code === 'ECONNABORTED') return 'Request timed out. Please check your connection and refresh before retrying.';
+    return fallback;
+  };
 
   const createMutation = useMutation({
     mutationFn: (data: PaymentFormValues) => api.post('/supplier-payments', data),
-    onSuccess: () => {
-      toast.success('Payment recorded successfully!');
-      queryClient.invalidateQueries({ queryKey: ['supplierPayments'] });
-      queryClient.invalidateQueries({ queryKey: ['nextPaymentNo'] });
-      reset();
-      setCurrentBalance(0);
-      setAllocations({});
+    onSuccess: (res: any) => {
+      const savedNo = res?.data?.paymentNo;
+      toast.success(savedNo ? `Payment ${savedNo} recorded successfully!` : 'Payment recorded successfully!');
+      resetPaymentForm();
+      invalidatePaymentQueries();
     },
-    onError: (error) => {
+    onError: (error: any) => {
       console.error(error);
-      toast.error('Failed to record payment. Please check your inputs.');
+      toast.error(extractErrorMessage(error, 'Failed to record payment. Please check your inputs.'));
+    },
+    onSettled: () => {
+      isSubmittingRef.current = false;
     }
   });
 
@@ -138,21 +178,41 @@ const SupplierPayments = () => {
     mutationFn: (data: { id: number, payload: any }) => api.put(`/supplier-payments/${data.id}`, data.payload),
     onSuccess: () => {
       toast.success('Payment updated successfully!');
-      queryClient.invalidateQueries({ queryKey: ['supplierPayments'] });
-      reset();
-      setEditingId(null);
-      setCurrentBalance(0);
-      setAllocations({});
+      resetPaymentForm();
+      invalidatePaymentQueries();
     },
-    onError: (error) => {
+    onError: (error: any) => {
       console.error(error);
-      toast.error('Failed to update payment.');
+      toast.error(extractErrorMessage(error, 'Failed to update payment.'));
+    },
+    onSettled: () => {
+      isSubmittingRef.current = false;
+    }
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => api.delete(`/supplier-payments/${id}`),
+    onSuccess: (_res: any, deletedId: number) => {
+      toast.success('Payment deleted successfully!');
+      if (editingId === deletedId) {
+        resetPaymentForm();
+      }
+      setDeleteTarget(null);
+      invalidatePaymentQueries();
+    },
+    onError: (error: any) => {
+      console.error(error);
+      toast.error(extractErrorMessage(error, 'Failed to delete payment.'));
     }
   });
 
   const onSubmit = (data: PaymentFormValues) => {
-    const totalAlloc = Object.values(allocations).reduce((sum, val) => sum + (Number(val) || 0), 0);
-    const enteredAmt = Number(data.amount) || 0;
+    if (isSubmittingRef.current || createMutation.isPending || updateMutation.isPending) {
+      return;
+    }
+    const round2 = (v: number) => Math.round((Number(v) || 0) * 100) / 100;
+    const totalAlloc = round2(Object.values(allocations).reduce((sum, val) => sum + (Number(val) || 0), 0));
+    const enteredAmt = round2(Number(data.amount) || 0);
     if (totalAlloc > enteredAmt + 0.009) {
       toast.error(`Total allocated (${totalAlloc.toFixed(2)}) cannot exceed payment amount (${enteredAmt.toFixed(2)})`);
       return;
@@ -160,11 +220,15 @@ const SupplierPayments = () => {
 
     const payload = {
       ...data,
-      allocations: Object.entries(allocations).map(([purchaseId, amount]) => ({
-        purchaseId: purchaseId === 'OB' ? null : purchaseId,
-        amount
-      }))
+      amount: enteredAmt,
+      allocations: Object.entries(allocations)
+        .filter(([, amount]) => Number(amount) > 0)
+        .map(([purchaseId, amount]) => ({
+          purchaseId: purchaseId === 'OB' ? null : purchaseId,
+          amount: round2(Number(amount))
+        }))
     };
+    isSubmittingRef.current = true;
     if (editingId) {
       updateMutation.mutate({ id: editingId, payload });
     } else {
@@ -427,9 +491,9 @@ const SupplierPayments = () => {
                             const displayedBills = unpaidBills.filter(b => billFilter === 'All' ? true : billFilter === 'Paid' ? b.pending < 0.01 : b.pending >= 0.01);
                             
                             return displayedBills.length > 0 ? displayedBills.map((bill, idx) => {
-                              const currentPending = bill.pending;
-                              const payingNow = allocations[bill.id] || 0;
-                              const isCleared = currentPending === 0;
+                              const currentPending = Number(bill.pending) || 0;
+                              const payingNow = Number(allocations[bill.id]) || 0;
+                              const isCleared = currentPending < 0.01;
                               
                               return (
                                 <tr key={bill.id || idx} className={`border-b border-[#E2E8F0] hover:bg-[#F8FAFC] ${isCleared ? 'bg-[#ECFDF5]' : ''}`}>
@@ -451,11 +515,12 @@ const SupplierPayments = () => {
                                       disabled={isCleared}
                                       onChange={(e) => {
                                         let val = parseFloat(e.target.value);
-                                        if (isNaN(val)) val = 0;
+                                        if (isNaN(val) || val < 0) val = 0;
                                         if (val > currentPending) val = currentPending;
+                                        val = Math.round(val * 100) / 100;
                                         const newAllocations = { ...allocations, [bill.id]: val };
                                         setAllocations(newAllocations);
-                                        const newTotal = (Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0);
+                                        const newTotal = Math.round((Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0) * 100) / 100;
                                         setValue('amount', newTotal as any, { shouldValidate: true });
                                       }}
                                       placeholder="0.00"
@@ -465,14 +530,14 @@ const SupplierPayments = () => {
                                   <td className="px-3 py-2 text-center print:hidden">
                                     <input
                                       type="checkbox"
-                                      checked={payingNow === currentPending && currentPending > 0}
+                                      checked={Math.abs(payingNow - currentPending) < 0.005 && currentPending > 0}
                                       disabled={isCleared}
                                       onChange={(e) => {
                                         const isChecked = e.target.checked;
-                                        const val = isChecked ? currentPending : 0;
+                                        const val = isChecked ? Math.round(currentPending * 100) / 100 : 0;
                                         const newAllocations = { ...allocations, [bill.id]: val };
                                         setAllocations(newAllocations);
-                                        const newTotal = (Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0);
+                                        const newTotal = Math.round((Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0) * 100) / 100;
                                         setValue('amount', newTotal as any, { shouldValidate: true });
                                       }}
                                       className="w-4 h-4 text-[#3B82F6] bg-gray-100 border-gray-300 rounded focus:ring-[#3B82F6] cursor-pointer disabled:cursor-not-allowed"
@@ -578,17 +643,10 @@ const SupplierPayments = () => {
                 <button 
                   type="button" 
                   onClick={() => {
-                    reset({
-                      paymentNo: nextPaymentNoData?.paymentNo || 'Generating...',
-                      date: getMalaysiaDateStr(),
-                      supplierId: 0,
-                      paymentTypeId: 0,
-                      amount: 0 as any,
-                      reference: '',
-                      remarks: ''
-                    });
-                    setEditingId(null);
-                    setAllocations({});
+                    resetPaymentForm();
+                    if (nextPaymentNoData?.paymentNo) {
+                      setValue('paymentNo', nextPaymentNoData.paymentNo);
+                    }
                     queryClient.invalidateQueries({ queryKey: ['nextPaymentNo'] });
                   }}
                   className="bg-[#F1F5F9] text-black hover:bg-[#E2E8F0] px-4 py-2 rounded font-bold text-[12px] md:text-[14px] flex items-center justify-center gap-2 transition-colors w-full md:w-auto border border-[#CBD5E1]"
@@ -742,33 +800,44 @@ const SupplierPayments = () => {
                       </td> */}
                       {storeSettings?.allowEditReceipts && (
                         <td className="px-3 py-2 text-center border-l border-[#E2E8F0]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              reset({
-                                paymentNo: p.paymentNo,
-                                date: getMalaysiaDateStr(p.date),
-                                supplierId: p.supplierId,
-                                amount: p.amount,
-                                paymentTypeId: p.paymentTypeId || 0,
-                                reference: p.reference || '',
-                                remarks: p.remarks || '',
-                              });
-                              setEditingId(p.id);
-                              const existingAllocs: Record<string, number> = {};
-                              if (p.allocations) {
-                                p.allocations.forEach((a: any) => {
-                                  if (a.purchaseId) existingAllocs[a.purchaseId] = Number(a.amount);
-                                  else existingAllocs['OB'] = Number(a.amount);
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                reset({
+                                  paymentNo: p.paymentNo,
+                                  date: getMalaysiaDateStr(p.date),
+                                  supplierId: p.supplierId,
+                                  amount: p.amount,
+                                  paymentTypeId: p.paymentTypeId || 0,
+                                  reference: p.reference || '',
+                                  remarks: p.remarks || '',
                                 });
-                              }
-                              setAllocations(existingAllocs);
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            className="bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE] px-2 py-1 rounded text-[11px] font-bold border border-[#BFDBFE] transition-colors"
-                          >
-                            Edit
-                          </button>
+                                setEditingId(p.id);
+                                const existingAllocs: Record<string, number> = {};
+                                if (p.allocations) {
+                                  p.allocations.forEach((a: any) => {
+                                    if (a.purchaseId) existingAllocs[a.purchaseId] = Number(a.amount);
+                                    else existingAllocs['OB'] = Number(a.amount);
+                                  });
+                                }
+                                setAllocations(existingAllocs);
+                                setShowBreakdown(true);
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              }}
+                              className="bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE] px-2 py-1 rounded text-[11px] font-bold border border-[#BFDBFE] transition-colors"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget({ id: p.id, paymentNo: p.paymentNo })}
+                              className="bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2] p-1 rounded border border-[#FECACA] transition-colors"
+                              title="Delete Payment"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -784,6 +853,19 @@ const SupplierPayments = () => {
         onClose={() => setPdfModalOpen(false)} 
         pdfUrl={pdfUrl} 
         title={pdfTitle} 
+      />
+      <DeleteConfirmationModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Supplier Payment"
+        message="Are you sure you want to permanently delete this supplier payment? Its invoice allocations will be reversed."
+        itemName={deleteTarget?.paymentNo}
+        isDeleting={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) {
+            deleteMutation.mutate(deleteTarget.id);
+          }
+        }}
       />
     </div>
   );

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Body, UseGuards, Request, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, UseGuards, Request, Param, Query } from '@nestjs/common';
 import { SupplierPaymentsService } from './supplier-payments.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
@@ -13,8 +13,11 @@ export class SupplierPaymentsController {
   }
 
   @Get('balance/:id')
-  async getBalance(@Param('id') id: string) {
-    return this.supplierPaymentsService.getBalance(Number(id));
+  async getBalance(
+    @Param('id') id: string,
+    @Query('excludePaymentId') excludePaymentId?: string
+  ) {
+    return this.supplierPaymentsService.getBalance(Number(id), excludePaymentId ? Number(excludePaymentId) : undefined);
   }
 
   @Get('consolidation-report')
@@ -44,6 +47,11 @@ export class SupplierPaymentsController {
   async update(@Param('id') id: string, @Body() updateData: any, @Request() req: any) {
     const userId = req.user?.userId;
     return this.supplierPaymentsService.update(Number(id), updateData, userId);
+  }
+
+  @Delete(':id')
+  async remove(@Param('id') id: string) {
+    return this.supplierPaymentsService.remove(Number(id));
   }
 
   @Get()

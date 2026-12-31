@@ -1,12 +1,12 @@
 import { getMalaysiaDateStr } from '../../utils/date';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import TableLoader from '../../components/TableLoader';
 import { useNavigate } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Save, X, Filter, FileText, Maximize2, Minimize2, Download, Printer, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Save, X, Filter, FileText, Maximize2, Minimize2, Download, Printer, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Select from 'react-select';
 import * as XLSX from 'xlsx';
@@ -14,6 +14,7 @@ import api from '../../services/api';
 import { useSettings } from '../../contexts/SettingsContext';
 import { generateBillByBillPdf } from '../../utils/pdfGenerator';
 import PdfViewerModal from '../../components/PdfViewerModal';
+import DeleteConfirmationModal from '../../components/DeleteConfirmationModal';
 
 const receiptSchema = z.object({
   receiptNo: z.string(),
@@ -44,6 +45,8 @@ const CustomerReceipts = () => {
   const [billFilter, setBillFilter] = useState<'Unpaid' | 'Paid' | 'All'>('Unpaid');
   const [allocations, setAllocations] = useState<Record<string, number>>({});
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; receiptNo: string } | null>(null);
+  const isSubmittingRef = useRef(false);
 
   // PDF Modal State
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
@@ -84,26 +87,29 @@ const CustomerReceipts = () => {
   });
 
   useEffect(() => {
-    if (nextReceiptNoData?.receiptNo) {
+    if (!editingId && nextReceiptNoData?.receiptNo) {
       setValue('receiptNo', nextReceiptNoData.receiptNo);
     }
-  }, [nextReceiptNoData, setValue]);
+  }, [nextReceiptNoData, editingId, setValue]);
 
-  // Fetch balance dynamically when customer changes
+  // Fetch balance and unpaid bills in parallel when customer changes, ignoring stale responses
   useEffect(() => {
+    let cancelled = false;
     const fetchBalance = async () => {
       if (selectedCustomerId && selectedCustomerId > 0) {
         try {
-          const res = await api.get(`/customer-receipts/balance/${selectedCustomerId}`);
-          setCurrentBalance(res.data.balance);
-          
-          let url = `/customer-receipts/unpaid-bills/${selectedCustomerId}`;
+          let balUrl = `/customer-receipts/balance/${selectedCustomerId}`;
+          let billsUrl = `/customer-receipts/unpaid-bills/${selectedCustomerId}`;
           if (editingId) {
-            url += `?excludeReceiptId=${editingId}`;
+            balUrl += `?excludeReceiptId=${editingId}`;
+            billsUrl += `?excludeReceiptId=${editingId}`;
           }
-          const billsRes = await api.get(url);
+          const [res, billsRes] = await Promise.all([api.get(balUrl), api.get(billsUrl)]);
+          if (cancelled) return;
+          setCurrentBalance(res.data.balance);
           setUnpaidBills(billsRes.data);
         } catch (error) {
+          if (cancelled) return;
           console.error(error);
           setCurrentBalance(0);
           setUnpaidBills([]);
@@ -117,21 +123,55 @@ const CustomerReceipts = () => {
       }
     };
     fetchBalance();
+    return () => { cancelled = true; };
   }, [selectedCustomerId, editingId]);
+
+  const invalidateReceiptQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['customerReceipts'] });
+    queryClient.invalidateQueries({ queryKey: ['customerReceiptsHistory'] });
+    queryClient.invalidateQueries({ queryKey: ['customerReceiptsConsolidation'] });
+    queryClient.invalidateQueries({ queryKey: ['nextReceiptNo'] });
+  };
+
+  const resetReceiptForm = () => {
+    reset({
+      receiptNo: 'Generating...',
+      date: getMalaysiaDateStr(),
+      customerId: 0,
+      amount: '' as any,
+      paymentTypeId: 0,
+      reference: '',
+      remarks: '',
+    });
+    setEditingId(null);
+    setCurrentBalance(0);
+    setUnpaidBills([]);
+    setShowBreakdown(false);
+    setAllocations({});
+  };
+
+  const extractErrorMessage = (error: any, fallback: string) => {
+    const msg = error?.response?.data?.message;
+    if (Array.isArray(msg)) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
+    if (error?.code === 'ECONNABORTED') return 'Request timed out. Please check your connection and refresh before retrying.';
+    return fallback;
+  };
 
   const createMutation = useMutation({
     mutationFn: (data: ReceiptFormValues) => api.post('/customer-receipts', data),
-    onSuccess: () => {
-      toast.success('Receipt recorded successfully!');
-      queryClient.invalidateQueries({ queryKey: ['customerReceipts'] });
-      queryClient.invalidateQueries({ queryKey: ['nextReceiptNo'] });
-      reset();
-      setCurrentBalance(0);
-      setAllocations({});
+    onSuccess: (res: any) => {
+      const savedNo = res?.data?.receiptNo;
+      toast.success(savedNo ? `Receipt ${savedNo} recorded successfully!` : 'Receipt recorded successfully!');
+      resetReceiptForm();
+      invalidateReceiptQueries();
     },
-    onError: (error) => {
+    onError: (error: any) => {
       console.error(error);
-      toast.error('Failed to record receipt. Please check your inputs.');
+      toast.error(extractErrorMessage(error, 'Failed to record receipt. Please check your inputs.'));
+    },
+    onSettled: () => {
+      isSubmittingRef.current = false;
     }
   });
 
@@ -139,21 +179,41 @@ const CustomerReceipts = () => {
     mutationFn: (data: { id: number, payload: any }) => api.put(`/customer-receipts/${data.id}`, data.payload),
     onSuccess: () => {
       toast.success('Receipt updated successfully!');
-      queryClient.invalidateQueries({ queryKey: ['customerReceipts'] });
-      reset();
-      setEditingId(null);
-      setCurrentBalance(0);
-      setAllocations({});
+      resetReceiptForm();
+      invalidateReceiptQueries();
     },
-    onError: (error) => {
+    onError: (error: any) => {
       console.error(error);
-      toast.error('Failed to update receipt.');
+      toast.error(extractErrorMessage(error, 'Failed to update receipt.'));
+    },
+    onSettled: () => {
+      isSubmittingRef.current = false;
+    }
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => api.delete(`/customer-receipts/${id}`),
+    onSuccess: (_res: any, deletedId: number) => {
+      toast.success('Receipt deleted successfully!');
+      if (editingId === deletedId) {
+        resetReceiptForm();
+      }
+      setDeleteTarget(null);
+      invalidateReceiptQueries();
+    },
+    onError: (error: any) => {
+      console.error(error);
+      toast.error(extractErrorMessage(error, 'Failed to delete receipt.'));
     }
   });
 
   const onSubmit = (data: ReceiptFormValues) => {
-    const totalAlloc = Object.values(allocations).reduce((sum, val) => sum + (Number(val) || 0), 0);
-    const enteredAmt = Number(data.amount) || 0;
+    if (isSubmittingRef.current || createMutation.isPending || updateMutation.isPending) {
+      return;
+    }
+    const round2 = (v: number) => Math.round((Number(v) || 0) * 100) / 100;
+    const totalAlloc = round2(Object.values(allocations).reduce((sum, val) => sum + (Number(val) || 0), 0));
+    const enteredAmt = round2(Number(data.amount) || 0);
     if (totalAlloc > enteredAmt + 0.009) {
       toast.error(`Total allocated (${totalAlloc.toFixed(2)}) cannot exceed receipt amount (${enteredAmt.toFixed(2)})`);
       return;
@@ -161,11 +221,15 @@ const CustomerReceipts = () => {
 
     const payload = {
       ...data,
-      allocations: Object.entries(allocations).map(([saleId, amount]) => ({
-        saleId: saleId === 'OB' ? null : saleId,
-        amount
-      }))
+      amount: enteredAmt,
+      allocations: Object.entries(allocations)
+        .filter(([, amount]) => Number(amount) > 0)
+        .map(([saleId, amount]) => ({
+          saleId: saleId === 'OB' ? null : saleId,
+          amount: round2(Number(amount))
+        }))
     };
+    isSubmittingRef.current = true;
     if (editingId) {
       updateMutation.mutate({ id: editingId, payload });
     } else {
@@ -429,9 +493,9 @@ const CustomerReceipts = () => {
                             const displayedBills = unpaidBills.filter(b => billFilter === 'All' ? true : billFilter === 'Paid' ? b.pending < 0.01 : b.pending >= 0.01);
                             
                             return displayedBills.length > 0 ? displayedBills.map((bill, idx) => {
-                              const currentPending = bill.pending;
-                              const payingNow = allocations[bill.id] || 0;
-                              const isCleared = currentPending === 0;
+                              const currentPending = Number(bill.pending) || 0;
+                              const payingNow = Number(allocations[bill.id]) || 0;
+                              const isCleared = currentPending < 0.01;
                               
                               return (
                                 <tr key={bill.id || idx} className={`border-b border-[#E2E8F0] hover:bg-[#F8FAFC] ${isCleared ? 'bg-[#ECFDF5]' : ''}`}>
@@ -453,11 +517,12 @@ const CustomerReceipts = () => {
                                       disabled={isCleared}
                                       onChange={(e) => {
                                         let val = parseFloat(e.target.value);
-                                        if (isNaN(val)) val = 0;
+                                        if (isNaN(val) || val < 0) val = 0;
                                         if (val > currentPending) val = currentPending;
+                                        val = Math.round(val * 100) / 100;
                                         const newAllocations = { ...allocations, [bill.id]: val };
                                         setAllocations(newAllocations);
-                                        const newTotal = (Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0);
+                                        const newTotal = Math.round((Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0) * 100) / 100;
                                         setValue('amount', newTotal as any, { shouldValidate: true });
                                       }}
                                       placeholder="0.00"
@@ -467,14 +532,14 @@ const CustomerReceipts = () => {
                                   <td className="px-3 py-2 text-center print:hidden">
                                     <input
                                       type="checkbox"
-                                      checked={payingNow === currentPending && currentPending > 0}
+                                      checked={Math.abs(payingNow - currentPending) < 0.005 && currentPending > 0}
                                       disabled={isCleared}
                                       onChange={(e) => {
                                         const isChecked = e.target.checked;
-                                        const val = isChecked ? currentPending : 0;
+                                        const val = isChecked ? Math.round(currentPending * 100) / 100 : 0;
                                         const newAllocations = { ...allocations, [bill.id]: val };
                                         setAllocations(newAllocations);
-                                        const newTotal = (Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0);
+                                        const newTotal = Math.round((Object.values(newAllocations) as number[]).reduce((sum: number, curr: number) => sum + (curr || 0), 0) * 100) / 100;
                                         setValue('amount', newTotal as any, { shouldValidate: true });
                                       }}
                                       className="w-4 h-4 text-[#3B82F6] bg-gray-100 border-gray-300 rounded focus:ring-[#3B82F6] cursor-pointer disabled:cursor-not-allowed"
@@ -580,17 +645,10 @@ const CustomerReceipts = () => {
                 <button 
                   type="button" 
                   onClick={() => {
-                    reset({
-                      receiptNo: nextReceiptNoData?.receiptNo || 'Generating...',
-                      date: getMalaysiaDateStr(),
-                      customerId: 0,
-                      paymentTypeId: 0,
-                      amount: 0 as any,
-                      reference: '',
-                      remarks: ''
-                    });
-                    setEditingId(null);
-                    setAllocations({});
+                    resetReceiptForm();
+                    if (nextReceiptNoData?.receiptNo) {
+                      setValue('receiptNo', nextReceiptNoData.receiptNo);
+                    }
                     queryClient.invalidateQueries({ queryKey: ['nextReceiptNo'] });
                   }}
                   className="bg-[#F1F5F9] text-black hover:bg-[#E2E8F0] px-4 py-2 rounded font-bold text-[12px] md:text-[14px] flex items-center justify-center gap-2 transition-colors w-full md:w-auto border border-[#CBD5E1]"
@@ -761,18 +819,27 @@ const CustomerReceipts = () => {
                           <td rowSpan={rowSpan} className="px-3 py-2 text-right font-bold text-black border-r border-[#E2E8F0] align-top">{formatCurrency(openCr > 0 ? openCr : 0)}</td>
                           
                           {r.allocations && r.allocations.length > 0 ? (
-                            <>
-                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-black font-bold">{r.allocations[0].sale?.invoiceNo || '-'}</td>
-                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-black">{r.allocations[0].sale?.date ? getMalaysiaDateStr(r.allocations[0].sale.date) : '-'}</td>
-                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-center text-black">
-                                {r.allocations[0].sale?.date ? Math.floor((new Date(r.date).getTime() - new Date(r.allocations[0].sale.date).getTime()) / (1000 * 3600 * 24)) : '-'}
-                              </td>
-                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">{formatCurrency(r.allocations[0].sale?.grandTotal || 0)}</td>
-                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-right font-bold text-[#059669]">{formatCurrency(r.allocations[0].amount)}</td>
-                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">
-                                {formatCurrency((r.allocations[0].sale?.grandTotal || 0) - r.allocations[0].amount)}
-                              </td>
-                            </>
+                            (() => {
+                              const a = r.allocations[0];
+                              const isOB = !a.saleId;
+                              const invNo = isOB ? 'Opening Balance' : (a.sale?.invoiceNo || '-');
+                              const rawDate = isOB ? r.customer?.createdAt : a.sale?.date;
+                              const invDate = rawDate ? getMalaysiaDateStr(rawDate) : '-';
+                              const days = rawDate ? Math.max(0, Math.floor((new Date(r.date).getTime() - new Date(rawDate).getTime()) / (1000 * 3600 * 24))) : '-';
+                              const origAmt = isOB ? Number(r.customer?.openingBalance || a.amount) : Number(a.sale?.grandTotal || 0);
+                              const amtPaid = Number(a.amount || 0);
+                              const outstanding = a.outstandingAfter !== undefined ? Number(a.outstandingAfter) : Math.max(0, origAmt - amtPaid);
+                              return (
+                                <>
+                                  <td className="px-3 py-2 border-r border-[#E2E8F0] text-black font-bold">{invNo}</td>
+                                  <td className="px-3 py-2 border-r border-[#E2E8F0] text-black">{invDate}</td>
+                                  <td className="px-3 py-2 border-r border-[#E2E8F0] text-center text-black">{days}</td>
+                                  <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">{formatCurrency(origAmt)}</td>
+                                  <td className="px-3 py-2 border-r border-[#E2E8F0] text-right font-bold text-[#059669]">{formatCurrency(amtPaid)}</td>
+                                  <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">{formatCurrency(outstanding)}</td>
+                                </>
+                              );
+                            })()
                           ) : (
                             <>
                               <td className="px-3 py-2 border-r border-[#E2E8F0] text-black text-center">-</td>
@@ -786,51 +853,68 @@ const CustomerReceipts = () => {
                           
                           {storeSettings?.allowEditReceipts && (
                             <td rowSpan={rowSpan} className="px-3 py-2 text-center align-top border-l border-[#E2E8F0]">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  reset({
-                                    receiptNo: r.receiptNo,
-                                    date: getMalaysiaDateStr(r.date),
-                                    customerId: r.customerId,
-                                    amount: r.amount,
-                                    paymentTypeId: r.paymentTypeId || 0,
-                                    reference: r.reference || '',
-                                    remarks: r.remarks || '',
-                                  });
-                                  setEditingId(r.id);
-                                  const existingAllocs: Record<string, number> = {};
-                                  if (r.allocations) {
-                                    r.allocations.forEach((a: any) => {
-                                      if (a.saleId) existingAllocs[a.saleId] = Number(a.amount);
-                                      else existingAllocs['OB'] = Number(a.amount);
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    reset({
+                                      receiptNo: r.receiptNo,
+                                      date: getMalaysiaDateStr(r.date),
+                                      customerId: r.customerId,
+                                      amount: r.amount,
+                                      paymentTypeId: r.paymentTypeId || 0,
+                                      reference: r.reference || '',
+                                      remarks: r.remarks || '',
                                     });
-                                  }
-                                  setAllocations(existingAllocs);
-                                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                                }}
-                                className="bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE] px-2 py-1 rounded text-[11px] font-bold border border-[#BFDBFE] transition-colors"
-                              >
-                                Edit
-                              </button>
+                                    setEditingId(r.id);
+                                    const existingAllocs: Record<string, number> = {};
+                                    if (r.allocations) {
+                                      r.allocations.forEach((a: any) => {
+                                        if (a.saleId) existingAllocs[a.saleId] = Number(a.amount);
+                                        else existingAllocs['OB'] = Number(a.amount);
+                                      });
+                                    }
+                                    setAllocations(existingAllocs);
+                                    setShowBreakdown(true);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                  className="bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE] px-2 py-1 rounded text-[11px] font-bold border border-[#BFDBFE] transition-colors"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget({ id: r.id, receiptNo: r.receiptNo })}
+                                  className="bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2] p-1 rounded border border-[#FECACA] transition-colors"
+                                  title="Delete Receipt"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
                             </td>
                           )}
                         </tr>
                         
-                        {r.allocations && r.allocations.slice(1).map((a: any, i: number) => (
-                          <tr key={i} className={`border-b ${i === r.allocations.length - 2 ? 'border-[#E2E8F0]' : 'border-dashed border-[#CBD5E1]'} ${idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'}`}>
-                            <td className="px-3 py-2 border-r border-[#E2E8F0] text-black font-bold">{a.sale?.invoiceNo || '-'}</td>
-                            <td className="px-3 py-2 border-r border-[#E2E8F0] text-black">{a.sale?.date ? getMalaysiaDateStr(a.sale.date) : '-'}</td>
-                            <td className="px-3 py-2 border-r border-[#E2E8F0] text-center text-black">
-                              {a.sale?.date ? Math.floor((new Date(r.date).getTime() - new Date(a.sale.date).getTime()) / (1000 * 3600 * 24)) : '-'}
-                            </td>
-                            <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">{formatCurrency(a.sale?.grandTotal || 0)}</td>
-                            <td className="px-3 py-2 border-r border-[#E2E8F0] text-right font-bold text-[#059669]">{formatCurrency(a.amount)}</td>
-                            <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">
-                              {formatCurrency((a.sale?.grandTotal || 0) - a.amount)}
-                            </td>
-                          </tr>
-                        ))}
+                        {r.allocations && r.allocations.slice(1).map((a: any, i: number) => {
+                          const isOB = !a.saleId;
+                          const invNo = isOB ? 'Opening Balance' : (a.sale?.invoiceNo || '-');
+                          const rawDate = isOB ? r.customer?.createdAt : a.sale?.date;
+                          const invDate = rawDate ? getMalaysiaDateStr(rawDate) : '-';
+                          const days = rawDate ? Math.max(0, Math.floor((new Date(r.date).getTime() - new Date(rawDate).getTime()) / (1000 * 3600 * 24))) : '-';
+                          const origAmt = isOB ? Number(r.customer?.openingBalance || a.amount) : Number(a.sale?.grandTotal || 0);
+                          const amtPaid = Number(a.amount || 0);
+                          const outstanding = a.outstandingAfter !== undefined ? Number(a.outstandingAfter) : Math.max(0, origAmt - amtPaid);
+                          return (
+                            <tr key={i} className={`border-b ${i === r.allocations.length - 2 ? 'border-[#E2E8F0]' : 'border-dashed border-[#CBD5E1]'} ${idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'}`}>
+                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-black font-bold">{invNo}</td>
+                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-black">{invDate}</td>
+                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-center text-black">{days}</td>
+                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">{formatCurrency(origAmt)}</td>
+                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-right font-bold text-[#059669]">{formatCurrency(amtPaid)}</td>
+                              <td className="px-3 py-2 border-r border-[#E2E8F0] text-right text-black">{formatCurrency(outstanding)}</td>
+                            </tr>
+                          );
+                        })}
                       </React.Fragment>
                     );
                   })
@@ -845,6 +929,19 @@ const CustomerReceipts = () => {
         onClose={() => setPdfModalOpen(false)} 
         pdfUrl={pdfUrl} 
         title={pdfTitle} 
+      />
+      <DeleteConfirmationModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Receipt"
+        message="Are you sure you want to permanently delete this receipt? Its invoice allocations will be reversed."
+        itemName={deleteTarget?.receiptNo}
+        isDeleting={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) {
+            deleteMutation.mutate(deleteTarget.id);
+          }
+        }}
       />
     </div>
   );

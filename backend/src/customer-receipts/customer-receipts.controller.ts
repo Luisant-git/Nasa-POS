@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Body, UseGuards, Request, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, UseGuards, Request, Param, Query } from '@nestjs/common';
 import { CustomerReceiptsService } from './customer-receipts.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
@@ -13,8 +13,11 @@ export class CustomerReceiptsController {
   }
 
   @Get('balance/:id')
-  async getBalance(@Param('id') id: string) {
-    return this.customerReceiptsService.getBalance(Number(id));
+  async getBalance(
+    @Param('id') id: string,
+    @Query('excludeReceiptId') excludeReceiptId?: string
+  ) {
+    return this.customerReceiptsService.getBalance(Number(id), excludeReceiptId ? Number(excludeReceiptId) : undefined);
   }
 
   @Get('consolidation-report')
@@ -43,6 +46,11 @@ export class CustomerReceiptsController {
   async update(@Param('id') id: string, @Body() updateData: any, @Request() req: any) {
     const userId = req.user?.userId;
     return this.customerReceiptsService.update(Number(id), updateData, userId);
+  }
+
+  @Delete(':id')
+  async remove(@Param('id') id: string) {
+    return this.customerReceiptsService.remove(Number(id));
   }
 
   @Get()
