@@ -54,6 +54,8 @@ const InvoicePrintModal = ({ isOpen, onClose, sale: initialSale, hiddenRenderer 
     queryKey: ['customerBalance', sale?.customer?.id],
     queryFn: async () => (await api.get(`/customer-receipts/balance/${sale.customer.id}`)).data,
     enabled: isOpen && !!sale?.customer?.id,
+    staleTime: 0,
+    gcTime: 0,
   });
 
   const pendingAmount = customerBalance?.balance !== undefined
